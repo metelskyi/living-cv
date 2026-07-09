@@ -18,9 +18,9 @@ const RATE_LIMIT = 20;
 const WINDOW_MS = 60 * 1000;
 
 export async function GET() {
-  try {
-    const github = getGitHubConfig();
-    if (github) {
+  const github = getGitHubConfig();
+  if (github) {
+    try {
       const file = await readCVFromGitHub();
       if (file) {
         return new NextResponse(file.content, {
@@ -32,8 +32,12 @@ export async function GET() {
           },
         });
       }
+    } catch {
+      // GitHub failed (e.g. bad token) — fall through to local
     }
+  }
 
+  try {
     const content = await fs.readFile(CV_PATH, 'utf-8');
     return new NextResponse(content, {
       status: 200,

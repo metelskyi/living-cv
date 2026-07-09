@@ -26,7 +26,7 @@ export function PrintButton() {
       if (!el) throw new Error('CV content not found');
 
       const html2canvas = (await import('html2canvas')).default;
-      const { jsPDF } = await import('jspdf');
+      const jsPDF = (await import('jspdf')).default;
 
       const canvas = await html2canvas(el, {
         scale: 2,

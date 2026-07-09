@@ -22,6 +22,7 @@ const siteUrl =
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
+  icons: { icon: '/icon.svg' },
   title: {
     default: 'Ihor Metelskyi — Software QA Engineer | Living CV',
     template: '%s',
