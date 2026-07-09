@@ -6,17 +6,22 @@ import { createHash } from 'crypto';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+let client: ReturnType<typeof createClient> | null = null;
+let connecting: Promise<unknown> | null = null;
+
 async function getRedis() {
   const url = process.env.KV_URL || process.env.REDIS_URL;
   if (!url) return null;
-  try {
-    const c = createClient({ url });
-    c.on('error', () => {});
-    await c.connect();
-    return c;
-  } catch {
-    return null;
+  if (!client) {
+    client = createClient({ url });
+    client.on('error', () => { client = null; connecting = null; });
+    connecting = client.connect();
   }
+  if (connecting) {
+    await connecting;
+    connecting = null;
+  }
+  return client;
 }
 
 function hashIP(ip: string): string {
@@ -26,11 +31,7 @@ function hashIP(ip: string): string {
 export async function GET() {
   const redis = await getRedis();
   if (!redis) {
-    return NextResponse.json({
-      totalVisits: 0,
-      uniqueVisitors: 0,
-      debug: { kv_url: !!process.env.KV_URL, redis_url: !!process.env.REDIS_URL },
-    });
+    return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
   }
 
   try {
@@ -50,11 +51,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const redis = await getRedis();
   if (!redis) {
-    return NextResponse.json({
-      totalVisits: 0,
-      uniqueVisitors: 0,
-      debug: { kv_url: !!process.env.KV_URL, redis_url: !!process.env.REDIS_URL },
-    });
+    return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
   }
 
   try {
@@ -63,6 +60,7 @@ export async function POST(req: Request) {
     const h = hashIP(ip);
     await redis.sAdd('visits:uniques', h);
     const uniqueCount = await redis.sCard('visits:uniques');
+
     return NextResponse.json({
       totalVisits: total,
       uniqueVisitors: uniqueCount,
