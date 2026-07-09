@@ -6,24 +6,17 @@ import { createHash } from 'crypto';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-let cachedClient: Awaited<ReturnType<typeof connectRedis>> | null = null;
-let connectPromise: Promise<Awaited<ReturnType<typeof connectRedis>>> | null = null;
-
-async function connectRedis() {
-  if (!process.env.KV_URL) return null;
-  const c = createClient({ url: process.env.KV_URL });
-  c.on('error', () => { cachedClient = null; connectPromise = null; });
-  await c.connect();
-  return c;
-}
-
 async function getRedis() {
-  if (cachedClient) return cachedClient;
-  if (!process.env.KV_URL) return null;
-  if (!connectPromise) connectPromise = connectRedis();
-  cachedClient = await connectPromise;
-  connectPromise = null;
-  return cachedClient;
+  const url = process.env.KV_URL || process.env.REDIS_URL;
+  if (!url) return null;
+  try {
+    const c = createClient({ url });
+    c.on('error', () => {});
+    await c.connect();
+    return c;
+  } catch {
+    return null;
+  }
 }
 
 function hashIP(ip: string): string {
@@ -33,7 +26,11 @@ function hashIP(ip: string): string {
 export async function GET() {
   const redis = await getRedis();
   if (!redis) {
-    return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
+    return NextResponse.json({
+      totalVisits: 0,
+      uniqueVisitors: 0,
+      debug: { kv_url: !!process.env.KV_URL, redis_url: !!process.env.REDIS_URL },
+    });
   }
 
   try {
@@ -53,7 +50,11 @@ export async function GET() {
 export async function POST(req: Request) {
   const redis = await getRedis();
   if (!redis) {
-    return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
+    return NextResponse.json({
+      totalVisits: 0,
+      uniqueVisitors: 0,
+      debug: { kv_url: !!process.env.KV_URL, redis_url: !!process.env.REDIS_URL },
+    });
   }
 
   try {
@@ -62,7 +63,6 @@ export async function POST(req: Request) {
     const h = hashIP(ip);
     await redis.sAdd('visits:uniques', h);
     const uniqueCount = await redis.sCard('visits:uniques');
-
     return NextResponse.json({
       totalVisits: total,
       uniqueVisitors: uniqueCount,
