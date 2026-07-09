@@ -1,80 +1,57 @@
 import { NextResponse } from 'next/server';
-import { getGitHubConfig, readStatsFromGitHub, writeStatsToGitHub } from '@/lib/github';
+import { kv } from '@vercel/kv';
 import { getClientIp } from '@/lib/utils';
 import { createHash } from 'crypto';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-interface Stats {
-  totalVisits: number;
-  uniqueVisitors: number;
-  seenIPs: string[];
-}
-
 function hashIP(ip: string): string {
   return createHash('sha256').update(ip).digest('hex');
 }
 
-async function readStats(): Promise<Stats | null> {
-  const cfg = getGitHubConfig();
-  if (!cfg) return null;
-  const file = await readStatsFromGitHub();
-  if (!file) return null;
-  return JSON.parse(file.content) as Stats;
-}
+const TOTAL_KEY = 'visits:total';
+const UNIQUES_KEY = 'visits:uniques';
 
-function createDefaultStats(): Stats {
-  return { totalVisits: 0, uniqueVisitors: 0, seenIPs: [] };
+async function isKvConfigured(): Promise<boolean> {
+  return !!(process.env.KV_URL || process.env.KV_REST_API_URL);
 }
 
 export async function GET() {
-  const cfg = getGitHubConfig();
-  if (!cfg) {
-    return NextResponse.json(createDefaultStats());
-  }
-  try {
-    const cached = await readStats();
-    if (!cached) {
-      return NextResponse.json(createDefaultStats());
-    }
-    return NextResponse.json({
-      totalVisits: cached.totalVisits,
-      uniqueVisitors: cached.uniqueVisitors,
-    });
-  } catch {
-    return NextResponse.json(createDefaultStats());
-  }
-}
-
-export async function POST(req: Request) {
-  const cfg = getGitHubConfig();
-  if (!cfg) {
+  if (!(await isKvConfigured())) {
     return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
   }
 
   try {
-    const file = await readStatsFromGitHub();
-    const stats: Stats = file
-      ? (JSON.parse(file.content) as Stats)
-      : createDefaultStats();
-    const sha = file?.sha;
+    const [total, uniqueCount] = await Promise.all([
+      kv.get<number>(TOTAL_KEY),
+      kv.scard(UNIQUES_KEY),
+    ]);
+    return NextResponse.json({
+      totalVisits: total ?? 0,
+      uniqueVisitors: uniqueCount ?? 0,
+    });
+  } catch {
+    return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
+  }
+}
 
-    stats.totalVisits += 1;
+export async function POST(req: Request) {
+  if (!(await isKvConfigured())) {
+    return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
+  }
+
+  try {
+    const total = await kv.incr(TOTAL_KEY);
 
     const ip = getClientIp(req.headers);
     const h = hashIP(ip);
-    if (!stats.seenIPs.includes(h)) {
-      stats.seenIPs.push(h);
-      stats.uniqueVisitors += 1;
-    }
-
-    const newContent = JSON.stringify(stats, null, 2) + '\n';
-    await writeStatsToGitHub(newContent, sha || '');
+    await kv.sadd(UNIQUES_KEY, h);
+    const uniqueCount = await kv.scard(UNIQUES_KEY);
 
     return NextResponse.json({
-      totalVisits: stats.totalVisits,
-      uniqueVisitors: stats.uniqueVisitors,
+      totalVisits: total,
+      uniqueVisitors: uniqueCount,
     });
   } catch {
     return NextResponse.json({ totalVisits: 0, uniqueVisitors: 0 });
